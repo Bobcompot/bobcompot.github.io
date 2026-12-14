@@ -53,13 +53,17 @@
     dirLight.position.set(2, 4, 3);
     scene.add(dirLight);
 
+    // Actual rendered container + target transform for jitter-free smoothing
     const modelContainer = new THREE.Group();
-    modelContainer.position.set(0, 1.2, -0.8);
+    modelContainer.position.set(0, 1.2, -0.7);
     scene.add(modelContainer);
+
+    const targetPos = modelContainer.position.clone();
+    const targetQuat = modelContainer.quaternion.clone();
+    const targetScale = modelContainer.scale.clone();
 
     function loadCode(code) {
       try {
-        // Strip markdown ```javascript fences if pasted accidentally
         const cleanCode = code.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '').trim();
         modelContainer.clear();
         const buildModel = new Function('THREE', cleanCode);
@@ -91,39 +95,95 @@
       if (code.trim()) loadCode(code);
     });
 
-    // Grab, Rotate & Scale with Hands or Controllers
+    // Precision 6DoF Hand/Controller Tracking with Visual Cursors
     const controllers = [renderer.xr.getController(0), renderer.xr.getController(1)];
+    const cursors = [];
     const active = new Set();
-    let prevMid = new THREE.Vector3(), prevDist = 0, prevQuat = new THREE.Quaternion();
 
-    controllers.forEach(c => {
-      c.addEventListener('selectstart', () => { active.add(c); syncBaseline(); });
-      c.addEventListener('selectend', () => { active.delete(c); syncBaseline(); });
+    controllers.forEach((c) => {
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(0.012, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.8 })
+      );
+      c.add(dot);
+      cursors.push(dot);
+
+      c.addEventListener('selectstart', () => {
+        active.add(c);
+        dot.material.color.setHex(0x00ff00);
+        dot.scale.setScalar(1.3);
+        syncBaseline();
+      });
+      c.addEventListener('selectend', () => {
+        active.delete(c);
+        dot.material.color.setHex(0x00ffff);
+        dot.scale.setScalar(1.0);
+        syncBaseline();
+      });
       scene.add(c);
     });
 
+    // Grab state variables
+    let grabOffsetPos = new THREE.Vector3();
+    let grabOffsetQuat = new THREE.Quaternion();
+    let prevMid = new THREE.Vector3();
+    let prevDist = 0;
+    let prevHandAngle = 0;
+
     function syncBaseline() {
       const arr = Array.from(active);
-      if (arr.length === 1) { prevMid.copy(arr[0].position); prevQuat.copy(arr[0].quaternion); }
-      else if (arr.length === 2) {
+      if (arr.length === 1) {
+        // Lock exact relative offset & orientation between controller and model
+        const invCtrlQuat = arr[0].quaternion.clone().invert();
+        grabOffsetPos.copy(targetPos).sub(arr[0].position).applyQuaternion(invCtrlQuat);
+        grabOffsetQuat.copy(invCtrlQuat).multiply(targetQuat);
+      } else if (arr.length === 2) {
         prevMid.addVectors(arr[0].position, arr[1].position).multiplyScalar(0.5);
         prevDist = arr[0].position.distanceTo(arr[1].position);
+        const dir = new THREE.Vector3().subVectors(arr[1].position, arr[0].position);
+        prevHandAngle = Math.atan2(dir.x, dir.z);
       }
     }
 
     renderer.setAnimationLoop(() => {
       const arr = Array.from(active);
+
       if (arr.length === 1) {
-        modelContainer.position.add(new THREE.Vector3().subVectors(arr[0].position, prevMid));
-        modelContainer.quaternion.premultiply(new THREE.Quaternion().copy(arr[0].quaternion).multiply(prevQuat.clone().invert()));
-        prevMid.copy(arr[0].position); prevQuat.copy(arr[0].quaternion);
+        // True 1:1 physical attachment to hand/controller pivot
+        const rotatedOffset = grabOffsetPos.clone().applyQuaternion(arr[0].quaternion);
+        targetPos.copy(arr[0].position).add(rotatedOffset);
+        targetQuat.copy(arr[0].quaternion).multiply(grabOffsetQuat);
       } else if (arr.length === 2) {
+        // Two-hand midpoint move + pinch-to-zoom + two-hand turntable twist
         const mid = new THREE.Vector3().addVectors(arr[0].position, arr[1].position).multiplyScalar(0.5);
         const dist = arr[0].position.distanceTo(arr[1].position);
-        modelContainer.position.add(new THREE.Vector3().subVectors(mid, prevMid));
-        if (prevDist > 0.01) modelContainer.scale.multiplyScalar(dist / prevDist);
-        prevMid.copy(mid); prevDist = dist;
+
+        // Move with midpoint
+        targetPos.add(new THREE.Vector3().subVectors(mid, prevMid));
+
+        // Smooth scale clamped to safe bounds (0.1x to 10x)
+        if (prevDist > 0.02) {
+          const factor = dist / prevDist;
+          targetScale.multiplyScalar(factor).clampScalar(0.1, 10.0);
+        }
+
+        // Two-hand horizontal twist rotation
+        const dir = new THREE.Vector3().subVectors(arr[1].position, arr[0].position);
+        const handAngle = Math.atan2(dir.x, dir.z);
+        const deltaAngle = handAngle - prevHandAngle;
+        const twistQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), deltaAngle);
+        targetQuat.premultiply(twistQuat);
+
+        prevMid.copy(mid);
+        prevDist = dist;
+        prevHandAngle = handAngle;
       }
+
+      // Smooth interpolation (eliminates Quest hand-tracking micro-jitter)
+      modelContainer.position.lerp(targetPos, 0.35);
+      modelContainer.quaternion.slerp(targetQuat, 0.35);
+      modelContainer.scale.lerp(targetScale, 0.35);
+
       renderer.render(scene, camera);
     });
   </script>
