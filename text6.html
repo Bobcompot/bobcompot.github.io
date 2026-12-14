@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Standalone Quest 3S 3D Viewer</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #111; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
+    #ui { z-index: 10; background: rgba(0,0,0,0.85); padding: 20px; border-radius: 12px; text-align: center; max-width: 400px; }
+    button { background: #00d8ff; color: #000; border: none; padding: 14px 24px; font-size: 16px; font-weight: bold; border-radius: 8px; margin: 8px; cursor: pointer; }
+    #status { color: #0f0; font-size: 14px; margin-top: 8px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com",
+        "three/addons/": "https://unpkg.com"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <h2>Quest 3S AI 3D Viewer</h2>
+    <button id="pasteBtn">1. Paste Model Code</button>
+    <div id="status">Default hologram loaded.</div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { ARButton } from 'three/addons/webxr/ARButton.js';
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.01, 20);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const arBtn = ARButton.createButton(renderer, {
+      requiredFeatures: ['hand-tracking'],
+      optionalFeatures: ['local-floor']
+    });
+    document.body.appendChild(arBtn);
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 1.5));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2);
+    dirLight.position.set(2, 4, 3);
+    scene.add(dirLight);
+
+    const modelContainer = new THREE.Group();
+    modelContainer.position.set(0, 1.2, -0.8);
+    scene.add(modelContainer);
+
+    function loadCode(code) {
+      try {
+        modelContainer.clear();
+        const buildModel = new Function('THREE', code);
+        const newModel = buildModel(THREE);
+        if (newModel) {
+          modelContainer.add(newModel);
+          document.getElementById('status').textContent = 'Model loaded! Tap START AR below.';
+        }
+      } catch (e) {
+        document.getElementById('status').textContent = 'Error: ' + e.message;
+      }
+    }
+
+    // Default starter cube
+    loadCode(`
+      const group = new THREE.Group();
+      const mesh = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.15, 0),
+        new THREE.MeshStandardMaterial({ color: 0x00ffff, wireframe: true })
+      );
+      group.add(mesh);
+      return group;
+    `);
+
+    document.getElementById('pasteBtn').addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        loadCode(text);
+      } catch (err) {
+        const manual = prompt('Paste your Three.js code here:');
+        if (manual) loadCode(manual);
+      }
+    });
+
+    // Grab, Rotate & Scale with Hands or Controllers
+    const controllers = [renderer.xr.getController(0), renderer.xr.getController(1)];
+    const active = new Set();
+    let prevMid = new THREE.Vector3(), prevDist = 0, prevQuat = new THREE.Quaternion();
+
+    controllers.forEach(c => {
+      c.addEventListener('selectstart', () => { active.add(c); syncBaseline(); });
+      c.addEventListener('selectend', () => { active.delete(c); syncBaseline(); });
+      scene.add(c);
+    });
+
+    function syncBaseline() {
+      const arr = Array.from(active);
+      if (arr.length === 1) { prevMid.copy(arr[0].position); prevQuat.copy(arr[0].quaternion); }
+      else if (arr.length === 2) {
+        prevMid.addVectors(arr[0].position, arr[1].position).multiplyScalar(0.5);
+        prevDist = arr[0].position.distanceTo(arr[1].position);
+      }
+    }
+
+    renderer.setAnimationLoop(() => {
+      const arr = Array.from(active);
+      if (arr.length === 1) {
+        modelContainer.position.add(new THREE.Vector3().subVectors(arr[0].position, prevMid));
+        modelContainer.quaternion.premultiply(new THREE.Quaternion().copy(arr[0].quaternion).multiply(prevQuat.clone().invert()));
+        prevMid.copy(arr[0].position); prevQuat.copy(arr[0].quaternion);
+      } else if (arr.length === 2) {
+        const mid = new THREE.Vector3().addVectors(arr[0].position, arr[1].position).multiplyScalar(0.5);
+        const dist = arr[0].position.distanceTo(arr[1].position);
+        modelContainer.position.add(new THREE.Vector3().subVectors(mid, prevMid));
+        if (prevDist > 0.01) modelContainer.scale.multiplyScalar(dist / prevDist);
+        prevMid.copy(mid); prevDist = dist;
+      }
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>
