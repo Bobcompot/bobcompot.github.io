@@ -2,21 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Standalone Quest 3S 3D Viewer</title>
+  <title>Quest 3S AI 3D Viewer</title>
   <style>
     body { margin: 0; overflow: hidden; background: #111; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
-    #ui { z-index: 10; background: rgba(0,0,0,0.85); padding: 20px; border-radius: 12px; text-align: center; max-width: 400px; }
-    button { background: #00d8ff; color: #000; border: none; padding: 14px 24px; font-size: 16px; font-weight: bold; border-radius: 8px; margin: 8px; cursor: pointer; }
-    #status { color: #0f0; font-size: 14px; margin-top: 8px; }
+    #ui { z-index: 10; background: rgba(0,0,0,0.9); padding: 20px; border-radius: 12px; text-align: center; width: 90%; max-width: 420px; border: 1px solid #333; }
+    textarea { width: 100%; height: 90px; background: #222; color: #0ff; border: 1px solid #00d8ff; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 12px; box-sizing: border-box; margin: 10px 0; }
+    button { background: #00d8ff; color: #000; border: none; padding: 12px 20px; font-size: 16px; font-weight: bold; border-radius: 8px; cursor: pointer; width: 100%; }
+    #status { color: #0f0; font-size: 14px; margin-top: 10px; }
   </style>
   <script>
-    const cdn = 'https://' + 'https://unpkg.com';
+    const base = ['https:/', 'cdn.jsdelivr.net', 'npm', 'three@0.170.0'].join('/');
     const map = document.createElement('script');
     map.type = 'importmap';
     map.textContent = JSON.stringify({
       imports: {
-        'three': cdn + '/build/three.module.js',
-        'three/addons/': cdn + '/examples/jsm/'
+        'three': base + '/build/three.module.js',
+        'three/addons/': base + '/examples/jsm/'
       }
     });
     document.head.appendChild(map);
@@ -24,8 +25,9 @@
 </head>
 <body>
   <div id="ui">
-    <h2>Quest 3S AI 3D Viewer</h2>
-    <button id="pasteBtn">1. Paste Model Code</button>
+    <h2 style="margin:0 0 8px 0;">Quest 3S AI 3D Viewer</h2>
+    <textarea id="codeBox" placeholder="Tap here, paste your Three.js code, then press Load Model..."></textarea>
+    <button id="loadBtn">Load Model</button>
     <div id="status">Default hologram loaded.</div>
   </div>
 
@@ -57,19 +59,23 @@
 
     function loadCode(code) {
       try {
+        // Strip markdown ```javascript fences if pasted accidentally
+        const cleanCode = code.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '').trim();
         modelContainer.clear();
-        const buildModel = new Function('THREE', code);
+        const buildModel = new Function('THREE', cleanCode);
         const newModel = buildModel(THREE);
         if (newModel) {
           modelContainer.add(newModel);
+          document.getElementById('status').style.color = '#0f0';
           document.getElementById('status').textContent = 'Model loaded! Tap START AR below.';
         }
       } catch (e) {
+        document.getElementById('status').style.color = '#ff5555';
         document.getElementById('status').textContent = 'Error: ' + e.message;
       }
     }
 
-    // Default starter cube
+    // Default starter diamond
     loadCode(`
       const group = new THREE.Group();
       const mesh = new THREE.Mesh(
@@ -80,14 +86,9 @@
       return group;
     `);
 
-    document.getElementById('pasteBtn').addEventListener('click', async () => {
-      try {
-        const text = await navigator.clipboard.readText();
-        loadCode(text);
-      } catch (err) {
-        const manual = prompt('Paste your Three.js code here:');
-        if (manual) loadCode(manual);
-      }
+    document.getElementById('loadBtn').addEventListener('click', () => {
+      const code = document.getElementById('codeBox').value;
+      if (code.trim()) loadCode(code);
     });
 
     // Grab, Rotate & Scale with Hands or Controllers
