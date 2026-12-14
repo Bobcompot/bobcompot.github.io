@@ -2,12 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Quest 3S AI 3D Viewer</title>
+  <title>Quest 3S AI 3D Physics Viewer</title>
   <style>
     body { margin: 0; overflow: hidden; background: #111; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
     #ui { z-index: 10; background: rgba(0,0,0,0.9); padding: 20px; border-radius: 12px; text-align: center; width: 90%; max-width: 420px; border: 1px solid #333; }
-    textarea { width: 100%; height: 90px; background: #222; color: #0ff; border: 1px solid #00d8ff; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 12px; box-sizing: border-box; margin: 10px 0; }
-    button { background: #00d8ff; color: #000; border: none; padding: 12px 20px; font-size: 16px; font-weight: bold; border-radius: 8px; cursor: pointer; width: 100%; }
+    textarea { width: 100%; height: 85px; background: #222; color: #0ff; border: 1px solid #00d8ff; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 12px; box-sizing: border-box; margin: 10px 0; }
+    .btn-row { display: flex; gap: 8px; margin-top: 8px; }
+    button { background: #00d8ff; color: #000; border: none; padding: 12px 14px; font-size: 15px; font-weight: bold; border-radius: 8px; cursor: pointer; flex: 1; }
+    button.secondary { background: #333; color: #fff; border: 1px solid #555; }
     #status { color: #0f0; font-size: 14px; margin-top: 10px; }
   </style>
   <script>
@@ -25,9 +27,13 @@
 </head>
 <body>
   <div id="ui">
-    <h2 style="margin:0 0 8px 0;">Quest 3S AI 3D Viewer</h2>
-    <textarea id="codeBox" placeholder="Tap here, paste your Three.js code, then press Load Model..."></textarea>
+    <h2 style="margin:0 0 8px 0;">Quest 3S AI 3D Physics Viewer</h2>
+    <textarea id="codeBox" placeholder="Tap here, paste Three.js code, then press Load Model..."></textarea>
     <button id="loadBtn">Load Model</button>
+    <div class="btn-row">
+      <button id="gravBtn" class="secondary">Gravity: ON</button>
+      <button id="resetBtn" class="secondary">Reset Object</button>
+    </div>
     <div id="status">Default hologram loaded.</div>
   </div>
 
@@ -42,34 +48,57 @@
     renderer.xr.enabled = true;
     document.body.appendChild(renderer.domElement);
 
-    const arBtn = ARButton.createButton(renderer, {
-      requiredFeatures: ['hand-tracking'],
-      optionalFeatures: ['local-floor']
-    });
-    document.body.appendChild(arBtn);
+    document.body.appendChild(ARButton.createButton(renderer, {
+      requiredFeatures: ['local-floor'],
+      optionalFeatures: ['hand-tracking']
+    }));
 
     scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 1.5));
     const dirLight = new THREE.DirectionalLight(0xffffff, 2);
     dirLight.position.set(2, 4, 3);
     scene.add(dirLight);
 
-    // Actual rendered container + target transform for jitter-free smoothing
+    const shadowDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.25, 32),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 })
+    );
+    shadowDisc.rotation.x = -Math.PI / 2;
+    shadowDisc.position.y = 0.002;
+    scene.add(shadowDisc);
+
     const modelContainer = new THREE.Group();
-    modelContainer.position.set(0, 1.2, -0.7);
     scene.add(modelContainer);
 
-    const targetPos = modelContainer.position.clone();
-    const targetQuat = modelContainer.quaternion.clone();
-    const targetScale = modelContainer.scale.clone();
+    let gravityEnabled = true;
+    let baseRadius = 0.18;
+    const velocity = new THREE.Vector3();
+    const angularVel = new THREE.Vector3();
+    const targetPos = new THREE.Vector3(0, 1.1, -0.7);
+    const targetQuat = new THREE.Quaternion();
+    const targetScale = new THREE.Vector3(1, 1, 1);
 
+    function resetObject() {
+      targetPos.set(0, 1.1, -0.7);
+      targetQuat.identity();
+      targetScale.set(1, 1, 1);
+      modelContainer.position.copy(targetPos);
+      modelContainer.quaternion.copy(targetQuat);
+      modelContainer.scale.copy(targetScale);
+      velocity.set(0, 0, 0);
+      angularVel.set(0, 0, 0);
+    }
+    resetObject();
     function loadCode(code) {
       try {
         const cleanCode = code.replace(/```[a-z]*\n?/gi, '').replace(/```/g, '').trim();
         modelContainer.clear();
-        const buildModel = new Function('THREE', cleanCode);
-        const newModel = buildModel(THREE);
+        const newModel = new Function('THREE', cleanCode)(THREE);
         if (newModel) {
           modelContainer.add(newModel);
+          const size = new THREE.Vector3();
+          new THREE.Box3().setFromObject(newModel).getSize(size);
+          baseRadius = Math.max(size.x, size.y, size.z) * 0.5 || 0.18;
+          resetObject();
           document.getElementById('status').style.color = '#0f0';
           document.getElementById('status').textContent = 'Model loaded! Tap START AR below.';
         }
@@ -79,51 +108,52 @@
       }
     }
 
-    // Default starter diamond
-    loadCode(`
-      const group = new THREE.Group();
-      const mesh = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.15, 0),
-        new THREE.MeshStandardMaterial({ color: 0x00ffff, wireframe: true })
-      );
-      group.add(mesh);
-      return group;
-    `);
+    loadCode(`const group = new THREE.Group(); group.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), new THREE.MeshStandardMaterial({ color: 0x00ffff, wireframe: true }))); return group;`);
 
     document.getElementById('loadBtn').addEventListener('click', () => {
-      const code = document.getElementById('codeBox').value;
-      if (code.trim()) loadCode(code);
+      const val = document.getElementById('codeBox').value;
+      if (val.trim()) loadCode(val);
     });
+    document.getElementById('gravBtn').addEventListener('click', (e) => {
+      gravityEnabled = !gravityEnabled;
+      e.target.textContent = gravityEnabled ? 'Gravity: ON' : 'Gravity: OFF';
+      velocity.set(0, 0, 0);
+      angularVel.set(0, 0, 0);
+    });
+    document.getElementById('resetBtn').addEventListener('click', resetObject);
 
-    // Precision 6DoF Hand/Controller Tracking with Visual Cursors
     const controllers = [renderer.xr.getController(0), renderer.xr.getController(1)];
-    const cursors = [];
+    const prevCtrlPos = [new THREE.Vector3(), new THREE.Vector3()];
+    const ctrlVel = [new THREE.Vector3(), new THREE.Vector3()];
     const active = new Set();
 
-    controllers.forEach((c) => {
+    controllers.forEach((c, idx) => {
       const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.012, 16, 16),
-        new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.8 })
+        new THREE.SphereGeometry(0.022, 16, 16),
+        new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0.85 })
       );
       c.add(dot);
-      cursors.push(dot);
-
       c.addEventListener('selectstart', () => {
         active.add(c);
         dot.material.color.setHex(0x00ff00);
         dot.scale.setScalar(1.3);
+        velocity.set(0, 0, 0);
+        angularVel.set(0, 0, 0);
         syncBaseline();
       });
       c.addEventListener('selectend', () => {
         active.delete(c);
         dot.material.color.setHex(0x00ffff);
         dot.scale.setScalar(1.0);
+        if (active.size === 0) {
+          velocity.copy(ctrlVel[idx]).multiplyScalar(1.15);
+          angularVel.set((Math.random() - 0.5) * velocity.length() * 4, (Math.random() - 0.5) * velocity.length() * 4, (Math.random() - 0.5) * velocity.length() * 4);
+        }
         syncBaseline();
       });
       scene.add(c);
     });
 
-    // Grab state variables
     let grabOffsetPos = new THREE.Vector3();
     let grabOffsetQuat = new THREE.Quaternion();
     let prevMid = new THREE.Vector3();
@@ -133,10 +163,9 @@
     function syncBaseline() {
       const arr = Array.from(active);
       if (arr.length === 1) {
-        // Lock exact relative offset & orientation between controller and model
-        const invCtrlQuat = arr[0].quaternion.clone().invert();
-        grabOffsetPos.copy(targetPos).sub(arr[0].position).applyQuaternion(invCtrlQuat);
-        grabOffsetQuat.copy(invCtrlQuat).multiply(targetQuat);
+        const inv = arr[0].quaternion.clone().invert();
+        grabOffsetPos.copy(modelContainer.position).sub(arr[0].position).applyQuaternion(inv);
+        grabOffsetQuat.copy(inv).multiply(modelContainer.quaternion);
       } else if (arr.length === 2) {
         prevMid.addVectors(arr[0].position, arr[1].position).multiplyScalar(0.5);
         prevDist = arr[0].position.distanceTo(arr[1].position);
@@ -145,45 +174,82 @@
       }
     }
 
+    const clock = new THREE.Clock();
     renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.05);
+      controllers.forEach((c, i) => {
+        if (dt > 0) {
+          ctrlVel[i].subVectors(c.position, prevCtrlPos[i]).divideScalar(dt);
+          prevCtrlPos[i].copy(c.position);
+        }
+      });
+
       const arr = Array.from(active);
+      const r = baseRadius * modelContainer.scale.x;
 
       if (arr.length === 1) {
-        // True 1:1 physical attachment to hand/controller pivot
-        const rotatedOffset = grabOffsetPos.clone().applyQuaternion(arr[0].quaternion);
-        targetPos.copy(arr[0].position).add(rotatedOffset);
+        targetPos.copy(arr[0].position).add(grabOffsetPos.clone().applyQuaternion(arr[0].quaternion));
         targetQuat.copy(arr[0].quaternion).multiply(grabOffsetQuat);
+        modelContainer.position.lerp(targetPos, 0.45);
+        modelContainer.quaternion.slerp(targetQuat, 0.45);
       } else if (arr.length === 2) {
-        // Two-hand midpoint move + pinch-to-zoom + two-hand turntable twist
         const mid = new THREE.Vector3().addVectors(arr[0].position, arr[1].position).multiplyScalar(0.5);
         const dist = arr[0].position.distanceTo(arr[1].position);
-
-        // Move with midpoint
         targetPos.add(new THREE.Vector3().subVectors(mid, prevMid));
-
-        // Smooth scale clamped to safe bounds (0.1x to 10x)
-        if (prevDist > 0.02) {
-          const factor = dist / prevDist;
-          targetScale.multiplyScalar(factor).clampScalar(0.1, 10.0);
-        }
-
-        // Two-hand horizontal twist rotation
+        if (prevDist > 0.02) targetScale.multiplyScalar(dist / prevDist).clampScalar(0.15, 8.0);
         const dir = new THREE.Vector3().subVectors(arr[1].position, arr[0].position);
-        const handAngle = Math.atan2(dir.x, dir.z);
-        const deltaAngle = handAngle - prevHandAngle;
-        const twistQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), deltaAngle);
-        targetQuat.premultiply(twistQuat);
-
+        const ang = Math.atan2(dir.x, dir.z);
+        targetQuat.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), ang - prevHandAngle));
         prevMid.copy(mid);
         prevDist = dist;
-        prevHandAngle = handAngle;
+        prevHandAngle = ang;
+        modelContainer.position.lerp(targetPos, 0.45);
+        modelContainer.quaternion.slerp(targetQuat, 0.45);
+        modelContainer.scale.lerp(targetScale, 0.45);
+      } else {
+        if (gravityEnabled) velocity.y -= 9.8 * dt;
+        controllers.forEach((c, i) => {
+          const toObj = new THREE.Vector3().subVectors(modelContainer.position, c.position);
+          const dist = toObj.length();
+          const minDist = r + 0.03;
+          if (dist < minDist && dist > 0.0001) {
+            const n = toObj.normalize();
+            modelContainer.position.copy(c.position).addScaledVector(n, minDist);
+            const imp = Math.max(0.4, ctrlVel[i].dot(n) * 1.3);
+            velocity.addScaledVector(n, imp);
+            angularVel.x += (Math.random() - 0.5) * imp * 6;
+            angularVel.z += (Math.random() - 0.5) * imp * 6;
+          }
+        });
+        modelContainer.position.addScaledVector(velocity, dt);
+        modelContainer.rotation.x += angularVel.x * dt;
+        modelContainer.rotation.y += angularVel.y * dt;
+        modelContainer.rotation.z += angularVel.z * dt;
+        velocity.multiplyScalar(0.992);
+        angularVel.multiplyScalar(0.96);
+
+        if (modelContainer.position.y - r < 0) {
+          modelContainer.position.y = r;
+          velocity.y = velocity.y < -0.25 ? -velocity.y * 0.55 : 0;
+          velocity.x *= 0.88;
+          velocity.z *= 0.88;
+          angularVel.multiplyScalar(0.82);
+        }
+        const hDist = Math.hypot(modelContainer.position.x, modelContainer.position.z);
+        if (hDist > 4.0) {
+          const a = Math.atan2(modelContainer.position.z, modelContainer.position.x);
+          modelContainer.position.x = Math.cos(a) * 4.0;
+          modelContainer.position.z = Math.sin(a) * 4.0;
+          velocity.x *= -0.5;
+          velocity.z *= -0.5;
+        }
       }
 
-      // Smooth interpolation (eliminates Quest hand-tracking micro-jitter)
-      modelContainer.position.lerp(targetPos, 0.35);
-      modelContainer.quaternion.slerp(targetQuat, 0.35);
-      modelContainer.scale.lerp(targetScale, 0.35);
-
+      shadowDisc.position.x = modelContainer.position.x;
+      shadowDisc.position.z = modelContainer.position.z;
+      const h = Math.max(0, modelContainer.position.y - r);
+      shadowDisc.scale.setScalar(Math.max(0.2, 1 - h * 0.4) * (r / 0.18));
+      shadowDisc.material.opacity = Math.max(0.05, 0.35 - h * 0.15);
       renderer.render(scene, camera);
     });
   </script>
