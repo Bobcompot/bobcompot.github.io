@@ -2,15 +2,15 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Quest 3S AI 3D Physics Viewer</title>
+  <title>Quest 3S Room-Scan Physics Viewer</title>
   <style>
     body { margin: 0; overflow: hidden; background: #111; color: #fff; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; }
-    #ui { z-index: 10; background: rgba(0,0,0,0.9); padding: 20px; border-radius: 12px; text-align: center; width: 90%; max-width: 420px; border: 1px solid #333; }
-    textarea { width: 100%; height: 85px; background: #222; color: #0ff; border: 1px solid #00d8ff; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 12px; box-sizing: border-box; margin: 10px 0; }
-    .btn-row { display: flex; gap: 8px; margin-top: 8px; }
-    button { background: #00d8ff; color: #000; border: none; padding: 12px 14px; font-size: 15px; font-weight: bold; border-radius: 8px; cursor: pointer; flex: 1; }
+    #ui { z-index: 10; background: rgba(0,0,0,0.9); padding: 18px; border-radius: 12px; text-align: center; width: 90%; max-width: 420px; border: 1px solid #333; }
+    textarea { width: 100%; height: 80px; background: #222; color: #0ff; border: 1px solid #00d8ff; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 12px; box-sizing: border-box; margin: 8px 0; }
+    .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+    button { background: #00d8ff; color: #000; border: none; padding: 11px 10px; font-size: 14px; font-weight: bold; border-radius: 8px; cursor: pointer; flex: 1; }
     button.secondary { background: #333; color: #fff; border: 1px solid #555; }
-    #status { color: #0f0; font-size: 14px; margin-top: 10px; }
+    #status { color: #0f0; font-size: 13px; margin-top: 8px; }
   </style>
   <script>
     const base = ['https:/', 'cdn.jsdelivr.net', 'npm', 'three@0.170.0'].join('/');
@@ -27,14 +27,15 @@
 </head>
 <body>
   <div id="ui">
-    <h2 style="margin:0 0 8px 0;">Quest 3S AI 3D Physics Viewer</h2>
+    <h2 style="margin:0 0 6px 0;">Quest 3S Room Physics Viewer</h2>
     <textarea id="codeBox" placeholder="Tap here, paste Three.js code, then press Load Model..."></textarea>
     <button id="loadBtn">Load Model</button>
     <div class="btn-row">
       <button id="gravBtn" class="secondary">Gravity: ON</button>
-      <button id="resetBtn" class="secondary">Reset Object</button>
+      <button id="scanBtn" class="secondary">Scan Grid: ON</button>
+      <button id="resetBtn" class="secondary">Reset</button>
     </div>
-    <div id="status">Default hologram loaded.</div>
+    <div id="status">Ready. Run Quest Space Setup first for table/wall collisions!</div>
   </div>
 
   <script type="module">
@@ -48,37 +49,37 @@
     renderer.xr.enabled = true;
     document.body.appendChild(renderer.domElement);
 
+    // Request plane-detection & mesh-detection so Quest 3S shares your scanned tables, walls & floor
     document.body.appendChild(ARButton.createButton(renderer, {
       requiredFeatures: ['local-floor'],
-      optionalFeatures: ['hand-tracking']
+      optionalFeatures: ['hand-tracking', 'plane-detection', 'mesh-detection']
     }));
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 1.5));
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444466, 1.6));
     const dirLight = new THREE.DirectionalLight(0xffffff, 2);
     dirLight.position.set(2, 4, 3);
     scene.add(dirLight);
 
-    const shadowDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(0.25, 32),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 })
-    );
-    shadowDisc.rotation.x = -Math.PI / 2;
-    shadowDisc.position.y = 0.002;
-    scene.add(shadowDisc);
+    // Room scan visualization & collision surfaces
+    let showScanGrid = true;
+    const planeMeshes = new Map();
+    const scanMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, wireframe: true, transparent: true, opacity: 0.18 });
+    const roomGroup = new THREE.Group();
+    scene.add(roomGroup);
 
     const modelContainer = new THREE.Group();
     scene.add(modelContainer);
 
     let gravityEnabled = true;
-    let baseRadius = 0.18;
+    let baseRadius = 0.16;
     const velocity = new THREE.Vector3();
     const angularVel = new THREE.Vector3();
-    const targetPos = new THREE.Vector3(0, 1.1, -0.7);
+    const targetPos = new THREE.Vector3(0, 1.2, -0.6);
     const targetQuat = new THREE.Quaternion();
     const targetScale = new THREE.Vector3(1, 1, 1);
 
     function resetObject() {
-      targetPos.set(0, 1.1, -0.7);
+      targetPos.set(0, 1.2, -0.6);
       targetQuat.identity();
       targetScale.set(1, 1, 1);
       modelContainer.position.copy(targetPos);
@@ -97,7 +98,7 @@
           modelContainer.add(newModel);
           const size = new THREE.Vector3();
           new THREE.Box3().setFromObject(newModel).getSize(size);
-          baseRadius = Math.max(size.x, size.y, size.z) * 0.5 || 0.18;
+          baseRadius = Math.max(size.x, size.y, size.z) * 0.5 || 0.16;
           resetObject();
           document.getElementById('status').style.color = '#0f0';
           document.getElementById('status').textContent = 'Model loaded! Tap START AR below.';
@@ -108,7 +109,7 @@
       }
     }
 
-    loadCode(`const group = new THREE.Group(); group.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.15, 0), new THREE.MeshStandardMaterial({ color: 0x00ffff, wireframe: true }))); return group;`);
+    loadCode(`const group = new THREE.Group(); group.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), new THREE.MeshStandardMaterial({ color: 0x00ffff, wireframe: true }))); return group;`);
 
     document.getElementById('loadBtn').addEventListener('click', () => {
       const val = document.getElementById('codeBox').value;
@@ -119,6 +120,11 @@
       e.target.textContent = gravityEnabled ? 'Gravity: ON' : 'Gravity: OFF';
       velocity.set(0, 0, 0);
       angularVel.set(0, 0, 0);
+    });
+    document.getElementById('scanBtn').addEventListener('click', (e) => {
+      showScanGrid = !showScanGrid;
+      roomGroup.visible = showScanGrid;
+      e.target.textContent = showScanGrid ? 'Scan Grid: ON' : 'Scan Grid: OFF';
     });
     document.getElementById('resetBtn').addEventListener('click', resetObject);
 
@@ -146,8 +152,8 @@
         dot.material.color.setHex(0x00ffff);
         dot.scale.setScalar(1.0);
         if (active.size === 0) {
-          velocity.copy(ctrlVel[idx]).multiplyScalar(1.15);
-          angularVel.set((Math.random() - 0.5) * velocity.length() * 4, (Math.random() - 0.5) * velocity.length() * 4, (Math.random() - 0.5) * velocity.length() * 4);
+          velocity.copy(ctrlVel[idx]).multiplyScalar(1.1);
+          angularVel.set((Math.random() - 0.5) * velocity.length() * 3, (Math.random() - 0.5) * velocity.length() * 3, (Math.random() - 0.5) * velocity.length() * 3);
         }
         syncBaseline();
       });
@@ -174,9 +180,58 @@
       }
     }
 
+    // Update detected room planes (tables, walls, floor, couch)
+    function updateRoomPlanes(frame, refSpace) {
+      if (!frame || !frame.detectedPlanes) return;
+      const detected = frame.detectedPlanes;
+
+      for (const [plane, mesh] of planeMeshes.entries()) {
+        if (!detected.has(plane)) {
+          roomGroup.remove(mesh);
+          mesh.geometry.dispose();
+          planeMeshes.delete(plane);
+        }
+      }
+
+      for (const plane of detected) {
+        const pose = frame.getPose(plane.planeSpace, refSpace);
+        if (!pose) continue;
+
+        let mesh = planeMeshes.get(plane);
+        if (!mesh) {
+          const pts = plane.polygon.map(p => new THREE.Vector2(p.x, p.z));
+          const shape = new THREE.Shape(pts);
+          const geo = new THREE.ShapeGeometry(shape);
+          geo.rotateX(Math.PI / 2);
+          mesh = new THREE.Mesh(geo, scanMat);
+          mesh.userData.polygon = plane.polygon;
+          roomGroup.add(mesh);
+          planeMeshes.set(plane, mesh);
+        }
+        mesh.position.copy(pose.transform.position);
+        mesh.quaternion.copy(pose.transform.orientation);
+      }
+    }
+
+    // Check point-in-polygon in plane local XZ coordinates
+    function isInsidePolygon(localPt, polygon) {
+      let inside = false;
+      for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const xi = polygon[i].x, zi = polygon[i].z;
+        const xj = polygon[j].x, zj = polygon[j].z;
+        const intersect = ((zi > localPt.z) !== (zj > localPt.z)) &&
+          (localPt.x < (xj - xi) * (localPt.z - zi) / (zj - zi + 1e-6) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
     const clock = new THREE.Clock();
-    renderer.setAnimationLoop(() => {
-      const dt = Math.min(clock.getDelta(), 0.05);
+    renderer.setAnimationLoop((timestamp, frame) => {
+      const dt = Math.min(clock.getDelta(), 0.04);
+      const refSpace = renderer.xr.getReferenceSpace();
+      if (frame && refSpace) updateRoomPlanes(frame, refSpace);
+
       controllers.forEach((c, i) => {
         if (dt > 0) {
           ctrlVel[i].subVectors(c.position, prevCtrlPos[i]).divideScalar(dt);
@@ -190,8 +245,8 @@
       if (arr.length === 1) {
         targetPos.copy(arr[0].position).add(grabOffsetPos.clone().applyQuaternion(arr[0].quaternion));
         targetQuat.copy(arr[0].quaternion).multiply(grabOffsetQuat);
-        modelContainer.position.lerp(targetPos, 0.45);
-        modelContainer.quaternion.slerp(targetQuat, 0.45);
+        modelContainer.position.lerp(targetPos, 0.5);
+        modelContainer.quaternion.slerp(targetQuat, 0.5);
       } else if (arr.length === 2) {
         const mid = new THREE.Vector3().addVectors(arr[0].position, arr[1].position).multiplyScalar(0.5);
         const dist = arr[0].position.distanceTo(arr[1].position);
@@ -203,53 +258,73 @@
         prevMid.copy(mid);
         prevDist = dist;
         prevHandAngle = ang;
-        modelContainer.position.lerp(targetPos, 0.45);
-        modelContainer.quaternion.slerp(targetQuat, 0.45);
-        modelContainer.scale.lerp(targetScale, 0.45);
+        modelContainer.position.lerp(targetPos, 0.5);
+        modelContainer.quaternion.slerp(targetQuat, 0.5);
+        modelContainer.scale.lerp(targetScale, 0.5);
       } else {
-        if (gravityEnabled) velocity.y -= 9.8 * dt;
-        controllers.forEach((c, i) => {
-          const toObj = new THREE.Vector3().subVectors(modelContainer.position, c.position);
-          const dist = toObj.length();
-          const minDist = r + 0.03;
-          if (dist < minDist && dist > 0.0001) {
-            const n = toObj.normalize();
-            modelContainer.position.copy(c.position).addScaledVector(n, minDist);
-            const imp = Math.max(0.4, ctrlVel[i].dot(n) * 1.3);
-            velocity.addScaledVector(n, imp);
-            angularVel.x += (Math.random() - 0.5) * imp * 6;
-            angularVel.z += (Math.random() - 0.5) * imp * 6;
-          }
-        });
-        modelContainer.position.addScaledVector(velocity, dt);
-        modelContainer.rotation.x += angularVel.x * dt;
-        modelContainer.rotation.y += angularVel.y * dt;
-        modelContainer.rotation.z += angularVel.z * dt;
-        velocity.multiplyScalar(0.992);
-        angularVel.multiplyScalar(0.96);
+        // Sub-stepped physics so fast throws never tunnel through tables or walls
+        const subSteps = 4;
+        const subDt = dt / subSteps;
 
-        if (modelContainer.position.y - r < 0) {
-          modelContainer.position.y = r;
-          velocity.y = velocity.y < -0.25 ? -velocity.y * 0.55 : 0;
-          velocity.x *= 0.88;
-          velocity.z *= 0.88;
-          angularVel.multiplyScalar(0.82);
+        for (let s = 0; s < subSteps; s++) {
+          if (gravityEnabled) velocity.y -= 9.8 * subDt;
+
+          // Hand/controller push collision
+          controllers.forEach((c, i) => {
+            const toObj = new THREE.Vector3().subVectors(modelContainer.position, c.position);
+            const dist = toObj.length();
+            const minDist = r + 0.03;
+            if (dist < minDist && dist > 0.0001) {
+              const n = toObj.normalize();
+              modelContainer.position.copy(c.position).addScaledVector(n, minDist);
+              const imp = Math.max(0.35, ctrlVel[i].dot(n) * 1.2);
+              velocity.addScaledVector(n, imp);
+              angularVel.x += (Math.random() - 0.5) * imp * 4;
+              angularVel.z += (Math.random() - 0.5) * imp * 4;
+            }
+          });
+
+          modelContainer.position.addScaledVector(velocity, subDt);
+          modelContainer.rotation.x += angularVel.x * subDt;
+          modelContainer.rotation.y += angularVel.y * subDt;
+          modelContainer.rotation.z += angularVel.z * subDt;
+
+          // Collide against every scanned room plane (tables, couches, walls, ceiling, floor)
+          for (const mesh of planeMeshes.values()) {
+            const invQuat = mesh.quaternion.clone().invert();
+            const localPos = modelContainer.position.clone().sub(mesh.position).applyQuaternion(invQuat);
+
+            if (Math.abs(localPos.y) < r && isInsidePolygon(localPos, mesh.userData.polygon)) {
+              const sign = localPos.y >= 0 ? 1 : -1;
+              localPos.y = sign * r;
+              modelContainer.position.copy(localPos).applyQuaternion(mesh.quaternion).add(mesh.position);
+
+              const worldNormal = new THREE.Vector3(0, sign, 0).applyQuaternion(mesh.quaternion);
+              const vn = velocity.dot(worldNormal);
+              if (vn < 0) {
+                const restitution = vn < -0.35 ? 0.45 : 0.0;
+                velocity.addScaledVector(worldNormal, -(1 + restitution) * vn);
+                velocity.multiplyScalar(0.92);
+                angularVel.multiplyScalar(0.85);
+              }
+            }
+          }
+
+          // Fallback floor (y = 0) if room scan hasn't mapped the floor yet
+          if (modelContainer.position.y - r < 0) {
+            modelContainer.position.y = r;
+            if (velocity.y < -0.35) velocity.y = -velocity.y * 0.45;
+            else velocity.y = 0;
+            velocity.x *= 0.92;
+            velocity.z *= 0.92;
+             angularVel.multiplyScalar(0.85);
+          }
         }
-        const hDist = Math.hypot(modelContainer.position.x, modelContainer.position.z);
-        if (hDist > 4.0) {
-          const a = Math.atan2(modelContainer.position.z, modelContainer.position.x);
-          modelContainer.position.x = Math.cos(a) * 4.0;
-          modelContainer.position.z = Math.sin(a) * 4.0;
-          velocity.x *= -0.5;
-          velocity.z *= -0.5;
-        }
+
+        velocity.multiplyScalar(0.995);
+        angularVel.multiplyScalar(0.97);
       }
 
-      shadowDisc.position.x = modelContainer.position.x;
-      shadowDisc.position.z = modelContainer.position.z;
-      const h = Math.max(0, modelContainer.position.y - r);
-      shadowDisc.scale.setScalar(Math.max(0.2, 1 - h * 0.4) * (r / 0.18));
-      shadowDisc.material.opacity = Math.max(0.05, 0.35 - h * 0.15);
       renderer.render(scene, camera);
     });
   </script>
