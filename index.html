@@ -9,13 +9,17 @@
     button { background: #00d8ff; color: #000; border: none; padding: 14px 24px; font-size: 16px; font-weight: bold; border-radius: 8px; margin: 8px; cursor: pointer; }
     #status { color: #0f0; font-size: 14px; margin-top: 8px; }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com",
-        "three/addons/": "https://unpkg.com"
+  <script>
+    const cdn = 'https://' + 'https://unpkg.com';
+    const map = document.createElement('script');
+    map.type = 'importmap';
+    map.textContent = JSON.stringify({
+      imports: {
+        'three': cdn + '/build/three.module.js',
+        'three/addons/': cdn + '/examples/jsm/'
       }
-    }
+    });
+    document.head.appendChild(map);
   </script>
 </head>
 <body>
